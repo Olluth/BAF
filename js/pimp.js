@@ -161,11 +161,10 @@
       .filter((p) => p.print_language === 'en' || !enSets.has(p.print_set?.set_code))
       .sort((a, b) => langRank(a) - langRank(b) || /^R-/.test(a.print_id) - /^R-/.test(b.print_id))
       .map(mapVaultPrint);
-    const artTypes = new Set(prints.map((p) => p.artType));
     const seen = new Set();
     const out = [];
     for (const p of prints) {
-      if (artTypes.size > 1 && p.artType !== 'regular') p.arts = [ART_TYPES[p.artType] || p.artType];
+      if (p.artType !== 'regular') p.arts = [ART_TYPES[p.artType] || p.artType];
       delete p.artType;
       const key = `${p.set}|${p.editionCode}|${p.foilCode}|${p.marvel}|${p.arts.join('+')}`;
       if (seen.has(key)) continue;
@@ -274,6 +273,7 @@
   // Marvels first, then rarer finishes: gold > cold > alt arts > rainbow > plain.
   const blingScore = (p) => (p.marvel ? 100 : 0) + ({ G: 40, C: 30, R: 10, S: 0 }[p.foilCode] || 0) + p.arts.length * 12;
   const isSpecial = (p) => p.marvel || p.foilCode === 'C' || p.foilCode === 'G' || p.arts.length > 0;
+  const isAlternative = (p) => p.marvel || p.arts.length > 0;
   // Finish / art labels of a version, Marvel first
   const versionTags = (p) => [p.marvel ? 'Marvel' : null, p.foilCode !== 'S' ? p.foiling : null, ...p.arts].filter(Boolean);
 
@@ -358,7 +358,7 @@
   const renderCard = (card) => {
     const base = card.printings.find((p) => p.image && p.foilCode === 'S' && !p.arts.length && !p.marvel) || card.printings.find((p) => p.image);
     const versions = cmVersions(card);
-    const alts = versions.filter((v) => v.printing && isSpecial(v.printing)).length;
+    const alts = versions.filter((v) => v.printing && isAlternative(v.printing)).length;
     const marvel = versions.some((v) => v.printing?.marvel);
     const isOpen = expanded.has(card.key);
 
@@ -460,6 +460,9 @@
     const tags = p ? versionTags(p) : [];
     const caption = [where, p?.id, versionLabel(v)].filter(Boolean).join(' · ') + (v.guessed && p ? ' (≈)' : '');
     const setLabel = p ? `${p.set}${p.edition ? ' ' + p.edition.replace('1st Edition', '1st') : ''}` : where;
+    const altSource = p && isAlternative(p)
+      ? t('pimp.altSource', { source: `${p.setName || p.set}${p.edition ? ` · ${p.edition}` : ''}` })
+      : null;
     // Not identified: the card's regular art, dimmed, no preview; the tile opens Cardmarket,
     // where the listing's own photo shows which version it is.
     const image = p?.image || card.printings.find((x) => x.image && x.foilCode === 'S' && !x.arts.length && !x.marvel)?.image || null;
@@ -476,12 +479,17 @@
     },
     image ? el('img', { src: image, alt: '', loading: 'lazy', width: 72, height: 100 }) : el('span', { class: 'pimp-version-noimg' }, '?'),
     el('span', { class: 'pimp-version-price' }, money(l.avg7)),
-    el('span', { class: 'pimp-version-set', title: where }, setLabel),
+    el('span', { class: 'pimp-version-set', title: altSource || where },
+      setLabel,
+      altSource ? el('span', { class: 'pimp-alt-asterisk', 'aria-label': altSource }, '*') : null),
     // Version name on every tile: finish / art tags, "Standard" for a plain print
     el('span', { class: 'pimp-version-tags', title: v.guessed && p ? t('pimp.guessTitle') : null },
-      (tags.length ? tags : [versionLabel(v)]).map((x, i) => el('span', {
-        class: x === 'Marvel' ? 'pimp-tag-marvel' : (!tags.length ? 'pimp-tag-plain' : null),
-      }, i === 0 && v.guessed && p ? `≈ ${x}` : x))));
+      [
+        p && isAlternative(p) ? el('span', { class: 'pimp-tag-alt' }, t('pimp.alt')) : null,
+        ...(tags.length ? tags : [versionLabel(v)]).map((x, i) => el('span', {
+          class: x === 'Marvel' ? 'pimp-tag-marvel' : (!tags.length ? 'pimp-tag-plain' : null),
+        }, i === 0 && v.guessed && p ? `≈ ${x}` : x)),
+      ].filter(Boolean)));
     if (!user) return tile;
 
     // Members: "I have it" tick under the tile

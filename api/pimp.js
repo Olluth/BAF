@@ -266,9 +266,8 @@ const mapVaultPrint = (p) => {
   };
 };
 
-// Card JSON -> our printings: English, art type only when it differs between prints
-// (every Levia, Redeemed is extended art: not worth a tag), and Revised folded into
-// Unlimited like Cardmarket does.
+// Card JSON -> our printings: English, preserve every non-regular art type,
+// and fold Revised into Unlimited like Cardmarket does.
 const vaultPrintings = (json) => {
   const all = (json?.results?.[0]?.card_prints || []).filter((p) => p.is_published !== false);
   // English prints, plus prints of sets that only exist in other languages
@@ -279,11 +278,10 @@ const vaultPrintings = (json) => {
     .filter((p) => p.print_language === 'en' || !enSets.has(p.print_set?.set_code))
     .sort((a, b) => langRank(a) - langRank(b) || /^R-/.test(a.print_id) - /^R-/.test(b.print_id))
     .map(mapVaultPrint);
-  const artTypes = new Set(prints.map((p) => p.artType));
   const seen = new Set();
   const out = [];
   for (const p of prints) {
-    if (artTypes.size > 1 && p.artType !== 'regular') p.arts = [ART_TYPES[p.artType] || titleCase(p.artType)];
+    if (p.artType !== 'regular') p.arts = [ART_TYPES[p.artType] || titleCase(p.artType)];
     delete p.artType;
     const key = `${p.set}|${p.editionCode}|${p.foilCode}|${p.marvel}|${p.arts.join('+')}`;
     if (seen.has(key)) continue;

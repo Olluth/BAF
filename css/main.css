@@ -3913,6 +3913,27 @@ a.mid-event-link:hover { border-color: rgba(249,230,197,.25); }
   background: linear-gradient(135deg, #f6d98f, #e9a6ff);
 }
 
+.pimp-tag-alt {
+  align-self: flex-start;
+  padding: 0.08rem 0.38rem;
+  border-radius: 5px;
+  border: 1px solid rgba(246, 205, 90, 0.75);
+  font-size: 0.62rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #f6cd5a;
+  background: rgba(246, 205, 90, 0.12);
+}
+
+.pimp-alt-asterisk {
+  margin-left: 0.12rem;
+  color: #f6cd5a;
+  font-size: 0.9rem;
+  font-weight: 800;
+  vertical-align: top;
+}
+
 .pimp-chevron {
   flex-shrink: 0;
   color: rgba(245, 208, 216, 0.5);
