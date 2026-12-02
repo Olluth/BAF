@@ -460,8 +460,9 @@
     const tags = p ? versionTags(p) : [];
     const caption = [where, p?.id, versionLabel(v)].filter(Boolean).join(' · ') + (v.guessed && p ? ' (≈)' : '');
     const setLabel = p ? `${p.set}${p.edition ? ' ' + p.edition.replace('1st Edition', '1st') : ''}` : where;
+    const releaseYear = p?.release && /^\d{4}/.test(p.release) ? p.release.slice(0, 4) : null;
     const altSource = p && isAlternative(p)
-      ? t('pimp.altSource', { source: `${p.setName || p.set}${p.edition ? ` · ${p.edition}` : ''}` })
+      ? t('pimp.altSource', { source: [p.setName || p.set, p.edition, releaseYear].filter(Boolean).join(' · ') })
       : null;
     // Not identified: the card's regular art, dimmed, no preview; the tile opens Cardmarket,
     // where the listing's own photo shows which version it is.
