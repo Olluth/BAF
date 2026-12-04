@@ -4,8 +4,8 @@
  * For each card of the list it returns every printing (set, foiling, art variation,
  * image) and every Cardmarket listing of the card with its prices (7-day average etc.).
  *
- * Data sources, refreshed every REFRESH_MS and cached in DATA_DIR/pimp/ so a restart
- * doesn't download them again:
+ * Data sources, refreshed every REFRESH_MS (the price guide: on every scan) and cached
+ * in DATA_DIR/pimp/ so a restart doesn't download them again:
  *  - the-fab-cube card database (open data Fabrary is built on): card names / colors for
  *    reading decklists, set codes for naming Cardmarket expansions, fallback printings.
  *  - the official card vault (cardvault.fabtcg.com), per card on demand, cached 24 h:
@@ -32,7 +32,9 @@ const SOURCES = {
   sealed:   `${CM}/productList/products_nonsingles_16.json`,
   prices:   `${CM}/priceGuide/price_guide_16.json`,
 };
-const REFRESH_MS = 12 * 60 * 60 * 1000;
+const REFRESH_MS = 12 * 60 * 60 * 1000;   // card database + Cardmarket product lists
+const PRICES_MIN_AGE = 60 * 1000;         // prices: re-downloaded on each scan, at most once a minute
+const PRICES_WAIT_MS = 15 * 1000;         // a scan waits this long for fresh prices, then uses the previous ones
 const MAX_DECK_CHARS = 20000;
 const MAX_LINES = 200;
 
@@ -69,7 +71,8 @@ const getText = (url, redirects = 3) => new Promise((resolve, reject) => {
 /* ---- Index building ---- */
 
 // Builds the in-memory index from the raw files (parsed JSON).
-const buildIndex = ({ cards, sets, singles, sealed, prices }) => {
+// Prices are not part of it: they are refreshed separately on every scan (see refreshPrices).
+const buildIndex = ({ cards, sets, singles, sealed }) => {
   const setNames = Object.fromEntries(sets.map((s) => [s.id, s.name]));
 
   // Cards by "normalized name|pitch". Same name+pitch entries (rare) are merged.
@@ -119,7 +122,6 @@ const buildIndex = ({ cards, sets, singles, sealed, prices }) => {
   for (const e of byKey.values()) if (e.name.includes(',')) commaNames.add(norm(e.name));
 
   // Cardmarket products grouped by card key, and by expansion (for naming).
-  const priceById = new Map(prices.map((p) => [p.idProduct, p]));
   const cmByExpansion = new Map();
   const cmByKey = new Map();
   for (const p of singles) {
@@ -196,7 +198,7 @@ const buildIndex = ({ cards, sets, singles, sealed, prices }) => {
     s.edition = /alpha/i.test(n) ? 'A' : /first/i.test(n) ? 'F' : /unlimited/i.test(n) ? 'U' : null;
   }
 
-  // Cardmarket listings per card, with prices, V.1/V.2 numbering per expansion.
+  // Cardmarket listings per card, V.1/V.2 numbering per expansion (prices added per scan).
   const listings = new Map();
   for (const [key, products] of cmByKey) {
     products.sort((a, b) => a.idProduct - b.idProduct);
@@ -206,7 +208,6 @@ const buildIndex = ({ cards, sets, singles, sealed, prices }) => {
     listings.set(key, products.map((p) => {
       const n = (counter.get(p.idExpansion) || 0) + 1;
       counter.set(p.idExpansion, n);
-      const pr = priceById.get(p.idProduct) || {};
       const es = expansionSets.get(p.idExpansion);
       return {
         idProduct: p.idProduct,
@@ -217,17 +218,31 @@ const buildIndex = ({ cards, sets, singles, sealed, prices }) => {
         set: es?.set || null,          // card-DB set id and edition code (A/F/U/N, null = any)
         edition: es?.edition || null,
         version: perExp.get(p.idExpansion) > 1 ? `V.${n}` : null,
-        avg7: pr.avg7 ?? null,
-        avg1: pr.avg1 ?? null,
-        avg30: pr.avg30 ?? null,
-        trend: pr.trend ?? null,
-        low: pr.low ?? null,
       };
     }));
   }
 
-  return { byKey, pitchesByName, commaNames, listings, pricesDate: null, builtAt: Date.now() };
+  return { byKey, pitchesByName, commaNames, listings, builtAt: Date.now() };
 };
+
+// Cardmarket price guide file -> { byId: idProduct -> prices, date }.
+const buildPrices = (raw) => ({
+  byId: new Map((raw.priceGuides || []).map((p) => [p.idProduct, p])),
+  date: raw.createdAt || null,
+});
+
+// A card's listings with the current prices added.
+const withPrices = (listings, byId) => listings.map((l) => {
+  const pr = byId.get(l.idProduct) || {};
+  return {
+    ...l,
+    avg7: pr.avg7 ?? null,
+    avg1: pr.avg1 ?? null,
+    avg30: pr.avg30 ?? null,
+    trend: pr.trend ?? null,
+    low: pr.low ?? null,
+  };
+});
 
 /* ---- Official card vault (cardvault.fabtcg.com): printings + images ----
    Fetched per card on demand (cached VAULT_TTL in DATA_DIR/pimp/vault), more complete and up to date
@@ -400,25 +415,45 @@ module.exports = function mountPimp(app, { dataDir }) {
     }
   };
 
+  // Card / product index (everything but prices), slow-moving: refreshed every REFRESH_MS.
   const load = (maxAge) => {
     if (loading) return loading;
     loading = (async () => {
       const raw = {};
-      for (const name of Object.keys(SOURCES)) raw[name] = await fetchSource(name, maxAge);
+      for (const name of ['cards', 'sets', 'singles', 'sealed']) raw[name] = await fetchSource(name, maxAge);
       const next = buildIndex({
         cards: raw.cards, sets: raw.sets,
-        singles: raw.singles.products, sealed: raw.sealed.products, prices: raw.prices.priceGuides,
+        singles: raw.singles.products, sealed: raw.sealed.products,
       });
-      next.pricesDate = raw.prices.createdAt || null;
       index = next;
       lastError = null;
-      console.log(`[pimp] index ready: ${next.byKey.size} cards, ${next.listings.size} Cardmarket cards, prices ${next.pricesDate}`);
+      console.log(`[pimp] index ready: ${next.byKey.size} cards, ${next.listings.size} Cardmarket cards`);
     })().catch((err) => {
       lastError = err.message;
       console.error('[pimp] load failed:', err.message);
     }).finally(() => { loading = null; });
     return loading;
   };
+
+  // Cardmarket prices, re-downloaded on every scan (POST /api/pimp). Scans close together
+  // share one download (PRICES_MIN_AGE), and a scan waits at most PRICES_WAIT_MS for it:
+  // past that, or if the download fails, the prices already in memory / on disk are used.
+  let prices = null;
+  let pricesLoading = null;
+  const refreshPrices = (maxAge) => {
+    if (!pricesLoading) {
+      pricesLoading = fetchSource('prices', maxAge)
+        .then((raw) => {
+          const next = buildPrices(raw);
+          if (!prices || next.date !== prices.date) console.log(`[pimp] prices ${next.date}`);
+          prices = next;
+        })
+        .catch((err) => console.error('[pimp] prices failed:', err.message))
+        .finally(() => { pricesLoading = null; });
+    }
+    return pricesLoading;
+  };
+  const timeout = (ms) => new Promise((r) => setTimeout(r, ms).unref());
 
   // Vault printings of one card, from memory / disk if younger than VAULT_TTL, else fetched.
   // Card id is "name-slug[-pitch]"; double-faced cards ("front--back") are found by search.
@@ -452,19 +487,25 @@ module.exports = function mountPimp(app, { dataDir }) {
 
   // Warm up at start (disk copies if fresh), then refresh in the background.
   load(REFRESH_MS);
+  refreshPrices(REFRESH_MS);
   setInterval(() => load(REFRESH_MS), 60 * 60 * 1000).unref();
 
   app.post('/api/pimp', async (req, res) => {
     const text = typeof req.body?.decklist === 'string' ? req.body.decklist : '';
     if (!text.trim()) return res.status(400).json({ error: 'empty' });
     if (text.length > MAX_DECK_CHARS) return res.status(413).json({ error: 'too_long' });
+    // Each scan fetches the latest Cardmarket prices (alongside the index if not loaded yet)
+    const pricesReady = refreshPrices(PRICES_MIN_AGE);
     if (!index) await load(REFRESH_MS);
     if (!index) return res.status(503).json({ error: 'data_unavailable', detail: lastError });
+    // First scan after a start with no price copy on disk: wait for it whatever it takes
+    await (prices ? Promise.race([pricesReady, timeout(PRICES_WAIT_MS)]) : pricesReady);
+    const priceById = prices ? prices.byId : new Map();
 
     const { entries, problems } = parseDecklist(index, text);
     const cards = [...entries].map(([key, qty]) => {
       const c = index.byKey.get(key);
-      const listings = index.listings.get(key) || [];
+      const listings = withPrices(index.listings.get(key) || [], priceById);
       const priced = listings.filter((l) => l.avg7 != null && l.avg7 > 0).map((l) => l.avg7);
       return {
         key, // stable id ("snatch|1"), used by the page to remember owned cards
@@ -486,7 +527,7 @@ module.exports = function mountPimp(app, { dataDir }) {
       const prints = await getVaultPrintings(card.name, card.pitch);
       if (prints && prints.length) { card.printings = prints; card.printingsSource = 'vault'; }
     });
-    res.json({ pricesDate: index.pricesDate, builtAt: index.builtAt, cards, problems });
+    res.json({ pricesDate: prices ? prices.date : null, builtAt: index.builtAt, cards, problems });
   });
 };
 
